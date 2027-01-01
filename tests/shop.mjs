@@ -1,13 +1,18 @@
 // What the tests need to use the running shop the way people and services do
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 
-const { SHOP_PORT = '4000', MAIL_PORT = '8025', ADMIN_PASSWORD, TEST_PASSWORD } = process.env
+const { SHOP_PORT = '4000', MAIL_PORT = '8025', JAEGER_PORT = '16686' } = process.env
+const { ADMIN_PASSWORD, TEST_PASSWORD } = process.env
 if (!ADMIN_PASSWORD || !TEST_PASSWORD) {
-  throw new Error('Run ./setup, and then: node --env-file=.env --test "tests/*.test.mjs"')
+  throw new Error('Run ./setup, and then: node --env-file=.env --test --test-concurrency=1 "tests/*.test.mjs"')
 }
+
+/** `docker compose ...`, and what it printed */
+export const compose = async (...args) =>
+  (await promisify(execFile)('docker', ['compose', ...args])).stdout
 
 /** Asks until `check` returns something, or fails */
 export async function eventually(what, check, seconds = 30) {
@@ -91,19 +96,19 @@ export const newProduct = (token, stock) =>
 
 export const stockOf = async (token, { id }) => (await ask('GET', `/products/${id}`, { token })).stock
 
-export const placeOrder = (token, product, quantity, key = randomUUID()) =>
+export const placeOrder = (token, product, quantity, key = randomUUID(), headers) =>
   request('POST', '/orders', {
     token,
     body: { productId: product.id, quantity },
-    headers: { 'Idempotency-Key': key }
+    headers: { 'Idempotency-Key': key, ...headers }
   })
 
 /** The order, once Orders knows what Products said */
-export const settled = (token, { id }) =>
+export const settled = (token, { id }, seconds) =>
   eventually(`order ${id} is settled`, async () => {
     const order = await ask('GET', `/orders/${id}`, { token })
     return order.status !== 'pending' && order
-  })
+  }, seconds)
 
 /**
  * Requests from inside the network, where the proxy is not in between. They run in the worker of
@@ -131,9 +136,44 @@ export async function inside(requests) {
       statuses.push(status)
     }
     console.log(JSON.stringify(statuses))`
-  const { stdout } = await promisify(execFile)('docker', [
-    ...['compose', 'exec', '-T', 'orders-worker'],
-    ...['node', '--input-type=module', '-e', script, JSON.stringify(requests)]
-  ])
-  return JSON.parse(stdout)
+  const node = ['node', '--input-type=module', '-e', script, JSON.stringify(requests)]
+  return JSON.parse(await compose('exec', '-T', 'orders-worker', ...node))
 }
+
+/**
+ * Holds the row of an order in the database, so that nobody can change it until the returned
+ * function is called
+ */
+export async function lockOrder({ id }) {
+  const psql = spawn('docker', [
+    ...['compose', 'exec', '-T', 'postgres'],
+    ...['psql', '-U', 'postgres', '-d', 'orders', '-v', 'ON_ERROR_STOP=1']
+  ])
+  let printed = ''
+  psql.stdout.on('data', chunk => (printed += chunk))
+  psql.stdin.write(`BEGIN; SELECT id FROM orders WHERE id = '${id}' FOR UPDATE;\n`)
+  await eventually('the lock', () => printed.includes(id))
+  return () =>
+    new Promise(resolve => {
+      psql.on('close', resolve)
+      psql.stdin.end('ROLLBACK;\n')
+    })
+}
+
+/** Ends the database sessions that wait for a lock, together with what they wanted to save */
+export const endWaitingSessions = () =>
+  compose(
+    ...['exec', '-T', 'postgres', 'psql', '-U', 'postgres', '-c'],
+    `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+     WHERE datname = 'orders' AND wait_event_type = 'Lock'`
+  )
+
+/** The names of the services that took part in a trace, once it has all of `expected` */
+export const servicesInTrace = (traceId, expected) =>
+  eventually(`the trace ${traceId} has ${expected}`, async () => {
+    const response = await fetch(`http://localhost:${JAEGER_PORT}/api/traces/${traceId}`)
+    if (!response.ok) return undefined
+    const [trace] = (await response.json()).data
+    const names = new Set(Object.values(trace.processes).map(({ serviceName }) => serviceName))
+    return expected.every(name => names.has(name)) && [...names].sort()
+  })

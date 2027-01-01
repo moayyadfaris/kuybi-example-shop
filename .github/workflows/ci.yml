@@ -24,9 +24,9 @@ jobs:
           node-version-file: orders/.nvmrc
 
       - run: ./setup
-      - run: node --env-file=.env --test "tests/*.test.mjs"
+      - run: node --env-file=.env --test --test-concurrency=1 "tests/*.test.mjs"
       - name: A second setup keeps what is there
-        run: ./setup && node --env-file=.env --test "tests/*.test.mjs"
+        run: ./setup && node --env-file=.env --test --test-concurrency=1 "tests/*.test.mjs"
       - if: failure()
         run: docker compose ps -a && docker compose logs --tail 200
 

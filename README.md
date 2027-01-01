@@ -31,7 +31,7 @@ first time, for example `SHOP_PORT=4100 MAIL_PORT=8125 JAEGER_PORT=16786 ./setup
 The tests use the running shop as a client does. They need Node.js 24.
 
 ```bash
-node --env-file=.env --test "tests/*.test.mjs"
+node --env-file=.env --test --test-concurrency=1 "tests/*.test.mjs"
 ```
 
 They sign up two people, and leave their orders and test products in the shop. Kuybi allows five sign-ins

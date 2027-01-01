@@ -15,7 +15,7 @@ x-common-settings: &common-settings
   # The proxy is the only one in front of the services, so its X-Forwarded-For is right
   TRUST_PROXY: '1'
   # Per minute, for each route and address. Unset it is 20, less than the checks of the proxy
-  # alone, which asks each service every 2 seconds: Kuybi 0.3.0 counts those as well.
+  # alone, which asks each service every second: Kuybi 0.3.0 counts those as well.
   THROTTLE_LIMIT: '300'
   DB_HOST: postgres
   # No TLS to PostgreSQL: right only while it is on the same private network
