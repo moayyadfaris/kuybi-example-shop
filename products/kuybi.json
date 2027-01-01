@@ -1,7 +1,7 @@
 {
   "about": "Written by Kuybi (create:service, update:service). Do not edit.",
   "format": 1,
-  "commit": "454b18cb821b99a23350d6b6361e2b822d18588b",
+  "commit": "2e6c667f6a9b1627b753b272c408ef567b733f9c",
   "packages": {
     "@casl/ability": "^7.0.2",
     "@keyv/redis": "^5.1.3",
@@ -169,10 +169,10 @@
     "src/shared/dto/expected-version.dto.ts": "cbe9595a352ec99b5d34fd0682352c47303f722524d01c52825398d50511f3e1",
     "src/shared/dto/index.ts": "ee90337cd30629cc2ee75af9dd0536817e8f2f04832eb3f7135fcffb1560e2cd",
     "src/shared/dto/pagination-query.dto.ts": "ce9879f0349d2b97f97a10a5cf988aeda7c01a9c08a77a9435239a1870b22617",
-    "src/shared/errors/error-code.ts": "2370dec1c6e6d4c89bbfe59c195c055d520ba2ec76fd9a112489cc9b2dce6cdb",
+    "src/shared/errors/error-code.ts": "206f7a3b9c990349d2aea9ca8ba539047896aa94d872e80a6f9e4cc50745f332",
     "src/shared/errors/field-error.ts": "76c6a6dfb3f2bae5129b38c63dfe58044b1598a57fc4485ff5bb1049c9452f1b",
     "src/shared/errors/index.ts": "6ee9ca1aafd0a1cf98bfbfc19caed0988cf65033619d6e4658ad6925ad0b92e0",
-    "src/shared/errors/problem.ts": "f7546f2d454eae457316deee18e193f9560d61bca3026868b04d76d6444d5106",
+    "src/shared/errors/problem.ts": "f2a7aa4bd3f82238aa8d83c013fcdd28f9c37fe1a835f77690f17cd3dfc4813b",
     "src/shared/errors/validation.ts": "e7fe5cef88dbb710646bb3f3f6efedd7e7ff5c258ed5c2fc75513a4270445048",
     "src/shared/errors/version-conflict.ts": "3c81b33f86bf213dd2180016e856f522fb959d8127730f8dd28630d53f1d98f2",
     "src/shared/filters/http-exception.filter.ts": "3f9c243197580442f96fd0cca52b0a32c219a90a5a35278c640c0ea6ce6a5b20",

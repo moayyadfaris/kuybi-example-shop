@@ -84,7 +84,7 @@ services:
   kuybi:
     <<: *kuybi
     # Not copied into this repository: nothing in Kuybi has to be changed
-    build: https://github.com/moayyadfaris/Kuybi.git#v0.3.1
+    build: https://github.com/moayyadfaris/Kuybi.git#v0.4.0
     healthcheck: &ready
       test: wget -qO- http://127.0.0.1:4040/api/health/ready
       interval: 5s
