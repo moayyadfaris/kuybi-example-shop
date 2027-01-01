@@ -1,0 +1,7 @@
+export * from './dto/send-email.dto'
+export * from './email.module'
+export * from './interfaces/email-template.interface'
+export * from './services/email.service'
+export * from './services/email-job-handlers'
+export * from './services/email-queue.service'
+export * from './services/email-template.service'
