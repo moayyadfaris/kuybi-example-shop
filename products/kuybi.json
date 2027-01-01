@@ -1,7 +1,7 @@
 {
   "about": "Written by Kuybi (create:service, update:service). Do not edit.",
   "format": 1,
-  "commit": "dd844dca0b9b04aaf6af9a061ede9263acb8551b",
+  "commit": "454b18cb821b99a23350d6b6361e2b822d18588b",
   "packages": {
     "@casl/ability": "^7.0.2",
     "@keyv/redis": "^5.1.3",
@@ -89,7 +89,7 @@
     "src/core/events/index.ts": "ad2d56bdf5fff84459b23f259a7d955fcec31f60c58f89e5e84f9dbb5550b46c",
     "src/core/events/on-domain-event.decorator.ts": "6ede7bcd14424ef287b9c2e46698b1347dca1613691048012fda9c2518eae10f",
     "src/core/health/dependency-check.ts": "df07b36715cc5903b90cb0267e9550d70af02809a0e2cb078c189f7ae4086307",
-    "src/core/health/health.controller.ts": "a66dabf589660ace53b3dc53c7a18ceade395df4c629a44a8caf6a3068c5e624",
+    "src/core/health/health.controller.ts": "d24f3ace5f77ad0c9d1f66ec52f9338d1813db43535767474f5deedb01baae83",
     "src/core/health/health.module.ts": "157e19e7ca2271b4e6cfb6cbcbc8ecd1dd6a1e7350abb8e2f02e00e707704277",
     "src/core/http/middleware/request-id.middleware.ts": "86941040fd315f517013fc101d6c961ae5ade080718cf4185dbdeaf005858bde",
     "src/core/http/openapi-document.ts": "85cc255024b78947e3c9017b03c263fd5bb5a6c4685ca95ad1b949c4dc136049",

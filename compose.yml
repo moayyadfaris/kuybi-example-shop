@@ -14,8 +14,8 @@ x-common-settings: &common-settings
   CORS_ORIGIN: http://localhost:${SHOP_PORT:-4000}
   # The proxy is the only one in front of the services, so its X-Forwarded-For is right
   TRUST_PROXY: '1'
-  # Per minute, for each route and address. Unset it is 20, less than the checks of the proxy
-  # alone, which asks each service every second: Kuybi 0.3.0 counts those as well.
+  # Per minute, for each route and address. Unset it is 20, too few for the tests: all their
+  # people order from one address.
   THROTTLE_LIMIT: '300'
   DB_HOST: postgres
   # No TLS to PostgreSQL: right only while it is on the same private network
@@ -84,7 +84,7 @@ services:
   kuybi:
     <<: *kuybi
     # Not copied into this repository: nothing in Kuybi has to be changed
-    build: https://github.com/moayyadfaris/Kuybi.git#v0.3.0
+    build: https://github.com/moayyadfaris/Kuybi.git#v0.3.1
     healthcheck: &ready
       test: wget -qO- http://127.0.0.1:4040/api/health/ready
       interval: 5s

@@ -4,14 +4,14 @@ Three applications that work together: [Kuybi](https://github.com/moayyadfaris/K
 **Products** has the stock, and **Orders** takes orders and reserves the stock for them. A person signs in
 once and can use all three.
 
-**Not finished.** It runs, and the steps without a state are still to come:
+**Not finished.** It runs, and the last step is still to come:
 
 | Step                                                              | State |
 | ----------------------------------------------------------------- | ----- |
 | Products and Orders, with their tables, permissions and tests     | Done  |
 | Start everything with one command, behind one address             | Done  |
 | Orders reserves stock in Products                                 | Done  |
-| Tests that stop a part, kill a worker and replace a service       |       |
+| Tests that stop a part, kill a worker and replace a service       | Done  |
 | This README: a walk through, and when separate services are wrong |       |
 
 ## Start it
@@ -34,6 +34,7 @@ The tests use the running shop as a client does. They need Node.js 24.
 node --env-file=.env --test --test-concurrency=1 "tests/*.test.mjs"
 ```
 
+They take about two minutes, because some stop, kill and replace parts of the shop, and start them again.
 They sign up two people, and leave their orders and test products in the shop. Kuybi allows five sign-ins
 a minute, so a second run soon after the first waits up to a minute.
 
