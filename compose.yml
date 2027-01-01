@@ -1,0 +1,223 @@
+# The whole shop on one machine. Start it with ./setup, which also makes the .env read here.
+#
+# Only the proxy is for clients. The traces and the mailbox are for you, and all three listen on
+# this computer only. Nothing else has a port: the services reach each other by name.
+name: kuybi-example-shop
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    options: { max-size: 10m, max-file: '3' }
+
+x-common-settings: &common-settings
+  NODE_ENV: production
+  CORS_ORIGIN: http://localhost:${SHOP_PORT:-4000}
+  # The proxy is the only one in front of the services, so its X-Forwarded-For is right
+  TRUST_PROXY: '1'
+  # Per minute, for each route and address. Unset it is 20, less than the checks of the proxy
+  # alone, which asks each service every 2 seconds: Kuybi 0.3.0 counts those as well.
+  THROTTLE_LIMIT: '300'
+  DB_HOST: postgres
+  # No TLS to PostgreSQL: right only while it is on the same private network
+  DB_SSL: 'false'
+  REDIS_HOST: redis
+  OBSERVABILITY_TRACING_ENABLED: 'true'
+  OBSERVABILITY_JAEGER_HOST: jaeger
+
+x-signed-in-by-kuybi: &signed-in-by-kuybi
+  KUYBI_URL: http://kuybi:4040
+  # Plain http is right here because these containers are on one machine, in a network of their
+  # own. Between machines use https and remove this: who can change the answer of Kuybi can
+  # sign in as anyone.
+  KUYBI_ALLOW_HTTP: 'true'
+
+x-kuybi: &kuybi
+  <<: *service
+  image: kuybi-example-shop/kuybi
+  environment: &kuybi-settings
+    <<: *common-settings
+    APP_NAME: Kuybi example shop
+    APP_NAMESPACE: kuybi
+    APP_PUBLIC_URL: http://localhost:${SHOP_PORT:-4000}
+    DB_NAME: kuybi
+    DB_USERNAME: kuybi
+    DB_PASSWORD: ${KUYBI_DB_PASSWORD:?run ./setup}
+    JWT_SECRET: ${KUYBI_JWT_SECRET:?run ./setup}
+    # Signing with a key whose public half others can fetch is what makes one sign-in work
+    # in every service
+    JWT_KEYS_FILE: /keys/jwt-keys.json
+    JWT_ACTIVE_KEY: example-1
+    SMTP_HOST: mail
+    SMTP_PORT: '1025'
+    EMAIL_FROM: shop@example.com
+    EMAIL_SUPPORT: shop@example.com
+    NODE_EXTRA_CA_CERTS: /mail-tls/mail.crt
+    OTEL_SERVICE_NAME: kuybi
+    OTEL_WORKER_SERVICE_NAME: kuybi-worker
+  volumes:
+    - keys:/keys:ro
+    - mail-tls:/mail-tls:ro
+
+x-orders: &orders
+  <<: *service
+  image: kuybi-example-shop/orders
+  environment: &orders-settings
+    <<: [*common-settings, *signed-in-by-kuybi]
+    KUYBI_SERVICE_NAME: orders
+    PRODUCTS_URL: http://products:4061
+    DB_NAME: orders
+    DB_USERNAME: orders
+    DB_PASSWORD: ${ORDERS_DB_PASSWORD:?run ./setup}
+    OTEL_SERVICE_NAME: orders
+    OTEL_WORKER_SERVICE_NAME: orders-worker
+
+services:
+  proxy:
+    <<: *service
+    image: haproxy:3.2-alpine
+    ports: ['127.0.0.1:${SHOP_PORT:-4000}:8080']
+    volumes: ['./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro']
+    healthcheck:
+      test: wget -qO- http://127.0.0.1:8081/healthz
+      interval: 5s
+
+  kuybi:
+    <<: *kuybi
+    # Not copied into this repository: nothing in Kuybi has to be changed
+    build: https://github.com/moayyadfaris/Kuybi.git#v0.3.0
+    healthcheck: &ready
+      test: wget -qO- http://127.0.0.1:4040/api/health/ready
+      interval: 5s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    depends_on: &needs-data
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  # Sends the account emails
+  kuybi-worker:
+    <<: *kuybi
+    pull_policy: never
+    command: [node, dist/worker.js]
+    # The check of the image asks over HTTP, and a worker has no HTTP
+    healthcheck: &runs
+      test: pgrep -f dist/worker.js
+      interval: 5s
+    depends_on: *needs-data
+
+  # Its worker is not started: Products has no jobs
+  products:
+    <<: *service
+    image: kuybi-example-shop/products
+    build: ./products
+    environment:
+      <<: [*common-settings, *signed-in-by-kuybi]
+      KUYBI_SERVICE_NAME: products
+      DB_NAME: products
+      DB_USERNAME: products
+      DB_PASSWORD: ${PRODUCTS_DB_PASSWORD:?run ./setup}
+      OTEL_SERVICE_NAME: products
+    healthcheck:
+      <<: *ready
+      test: wget -qO- http://127.0.0.1:4061/api/health/ready
+    depends_on: *needs-data
+
+  orders:
+    <<: *orders
+    build: ./orders
+    healthcheck:
+      <<: *ready
+      test: wget -qO- http://127.0.0.1:4062/api/health/ready
+    depends_on: *needs-data
+
+  # Reserves the stock. Only this process has the secret of the service account.
+  orders-worker:
+    <<: *orders
+    pull_policy: never
+    command: [node, dist/worker.js]
+    environment:
+      <<: *orders-settings
+      KUYBI_SERVICE_SECRET: ${ORDERS_SERVICE_SECRET:-}
+    healthcheck: *runs
+    depends_on: *needs-data
+
+  # One server, but a database and a user for each: no service can read another's tables
+  postgres:
+    <<: *service
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./setup}
+      KUYBI_DB_PASSWORD: ${KUYBI_DB_PASSWORD}
+      PRODUCTS_DB_PASSWORD: ${PRODUCTS_DB_PASSWORD}
+      ORDERS_DB_PASSWORD: ${ORDERS_DB_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./scripts/databases.sh:/docker-entrypoint-initdb.d/databases.sh:ro
+    healthcheck:
+      # Over TCP: the temporary server that runs databases.sh does not listen there
+      test: pg_isready -h 127.0.0.1 -U postgres
+      interval: 3s
+      start_period: 30s
+
+  # Shared as well: each service puts its own name (APP_NAMESPACE) in front of its keys.
+  # Waiting jobs are in here, so it writes to disk and never removes keys to save memory.
+  redis:
+    <<: *service
+    image: redis:7-alpine
+    command: [redis-server, --appendonly, 'yes', --maxmemory-policy, noeviction]
+    volumes: ['redis:/data']
+    healthcheck:
+      test: redis-cli ping
+      interval: 3s
+
+  jaeger:
+    <<: *service
+    image: jaegertracing/jaeger:2.11.0
+    ports: ['127.0.0.1:${JAEGER_PORT:-16686}:16686']
+
+  # Catches every email instead of sending it
+  mail:
+    <<: *service
+    image: axllent/mailpit:v1.27
+    ports: ['127.0.0.1:${MAIL_PORT:-8025}:8025']
+    command: [--smtp-tls-cert, /mail-tls/mail.crt, --smtp-tls-key, /mail-tls/mail.key, --smtp-require-starttls]
+    volumes: ['mail-tls:/mail-tls:ro']
+
+  # The three below run only when ./setup calls them
+
+  make-keys:
+    profiles: [setup]
+    image: kuybi-example-shop/kuybi
+    pull_policy: never
+    user: root
+    command: [node, /scripts/make-keys.mjs]
+    volumes: ['keys:/keys', './scripts:/scripts:ro']
+
+  # Kuybi sends links to reset a password only over TLS that it can check, here too
+  make-mail-certificate:
+    profiles: [setup]
+    image: alpine/openssl:3.5.4
+    entrypoint: [sh, -c]
+    command:
+      - >-
+        test -f /mail-tls/mail.crt || openssl req -x509 -newkey rsa:2048 -nodes -days 3650
+        -subj /CN=mail -addext subjectAltName=DNS:mail
+        -keyout /mail-tls/mail.key -out /mail-tls/mail.crt
+    volumes: ['mail-tls:/mail-tls']
+
+  fill-shop:
+    profiles: [setup]
+    image: kuybi-example-shop/kuybi
+    pull_policy: never
+    command: [node, /scripts/fill-shop.mjs]
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?run ./setup}
+      ORDERS_SERVICE_SECRET: ${ORDERS_SERVICE_SECRET:-}
+    volumes: ['./scripts:/scripts:ro']
+
+volumes:
+  postgres:
+  redis:
+  keys:
+  mail-tls:

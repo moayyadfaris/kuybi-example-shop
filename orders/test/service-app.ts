@@ -26,6 +26,16 @@ export interface Person {
   signOut: () => void
 }
 
+export interface ProductsRequest {
+  method?: string
+  url?: string
+  authorization?: string
+  body: unknown
+}
+export type ProductsAnswer = (
+  request: ProductsRequest
+) => { status: number; body: object } | undefined
+
 export interface ServiceApp {
   http: () => ReturnType<typeof request>
   /** Someone who signed in to Kuybi and has these roles there */
@@ -63,6 +73,12 @@ async function startKuybi() {
 
   const server: Server = createServer((req, res) => {
     if (req.url === '/.well-known/jwks.json') return res.end(JSON.stringify({ keys: [jwk] }))
+    if (req.url === '/oauth/token') {
+      const token = service('orders', 'products').Authorization.slice('Bearer '.length)
+      return res
+        .setHeader('Content-Type', 'application/json')
+        .end(JSON.stringify({ access_token: token, token_type: 'Bearer', expires_in: 600 }))
+    }
     res.statusCode = ended.has(req.headers.authorization ?? '') ? 401 : 204
     return res.end()
   })
@@ -90,9 +106,31 @@ async function startKuybi() {
   return { person, service, server, url: `http://127.0.0.1:${port}` }
 }
 
-export async function startService(): Promise<ServiceApp> {
+/** `answer` decides what the stand-in for Products says; undefined closes the connection */
+async function startProducts(answer: ProductsAnswer) {
+  const server = createServer((req, res) => {
+    let text = ''
+    req.on('data', chunk => (text += chunk))
+    req.on('end', () => {
+      const reply = answer({
+        method: req.method,
+        url: req.url,
+        authorization: req.headers.authorization,
+        body: JSON.parse(text)
+      })
+      if (!reply) return res.destroy()
+      res.writeHead(reply.status, { 'Content-Type': 'application/json' })
+      return res.end(JSON.stringify(reply.body))
+    })
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }
+}
+
+export async function startService(answer: ProductsAnswer): Promise<ServiceApp> {
   const logs = mkdtempSync(join(tmpdir(), 'service-test-'))
   const kuybi = await startKuybi()
+  const products = await startProducts(answer)
   await onServer(
     `DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`,
     `CREATE DATABASE "${database}"`
@@ -107,6 +145,8 @@ export async function startService(): Promise<ServiceApp> {
     THROTTLE_LIMIT: '100000',
     KUYBI_URL: kuybi.url,
     KUYBI_SERVICE_NAME: 'orders',
+    KUYBI_SERVICE_SECRET: `kuybi_svc_${'x'.repeat(43)}`,
+    PRODUCTS_URL: products.url,
     DB_HOST: connection.host,
     DB_PORT: String(connection.port),
     DB_USERNAME: connection.user,
@@ -144,10 +184,12 @@ export async function startService(): Promise<ServiceApp> {
       await worker.close()
       await app.close()
       await ServiceDataSource.destroy()
-      await new Promise(resolve => {
-        kuybi.server.close(resolve)
-        kuybi.server.closeAllConnections()
-      })
+      for (const { server } of [kuybi, products]) {
+        await new Promise(resolve => {
+          server.close(resolve)
+          server.closeAllConnections()
+        })
+      }
       await onServer(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`)
       rmSync(logs, { recursive: true, force: true })
     }

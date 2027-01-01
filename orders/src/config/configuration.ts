@@ -10,5 +10,7 @@ export default () => ({
     logDir: './logs/orders',
     namespace: 'orders'
   }),
-  signIn: signInSettings()
+  signIn: signInSettings(),
+  /** The address of Products, without /api */
+  productsUrl: (process.env.PRODUCTS_URL ?? '').replace(/\/+$/, '')
 })

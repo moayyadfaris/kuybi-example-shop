@@ -1,0 +1,96 @@
+#!/bin/sh
+# Starts the whole shop. Needs only Docker. Run it again whenever you like: what exists is kept.
+# The first time takes some minutes, because Kuybi and the two services are built.
+set -eu
+cd "$(dirname "$0")"
+
+say() { printf '\n> %s\n' "$*"; }
+random() { od -An -tx1 -N"$1" /dev/urandom | tr -d ' \n'; }
+once() { docker compose run --rm -T --no-deps "$@" </dev/null; }
+quietly() {
+  if ! output=$("$@" 2>&1); then
+    printf '%s\n' "$output" >&2
+    exit 1
+  fi
+}
+
+docker compose version >/dev/null 2>&1 || {
+  echo 'This needs Docker with Compose: https://docs.docker.com/get-docker/' >&2
+  exit 1
+}
+
+if [ ! -f .env ]; then
+  # The databases keep the passwords they were made with, so new ones would not open them
+  project=${COMPOSE_PROJECT_NAME:-kuybi-example-shop}
+  if docker volume inspect "${project}_postgres" >/dev/null 2>&1; then
+    cat >&2 <<MISSING
+The .env file is gone, but the databases that need its passwords are still there.
+Put it back. Or start from nothing, which deletes all orders and accounts of this shop:
+
+  docker rm -f \$(docker ps -aq --filter label=com.docker.compose.project=$project)
+  docker volume rm \$(docker volume ls -q --filter label=com.docker.compose.project=$project)
+MISSING
+    exit 1
+  fi
+  say 'Making passwords (.env)'
+  (
+    umask 077
+    cat >.env.new <<SETTINGS
+# Made by ./setup for this computer. Never commit it.
+POSTGRES_PASSWORD=$(random 24)
+KUYBI_DB_PASSWORD=$(random 24)
+PRODUCTS_DB_PASSWORD=$(random 24)
+ORDERS_DB_PASSWORD=$(random 24)
+KUYBI_JWT_SECRET=$(random 32)
+# admin@kuybi.dev may do everything
+ADMIN_PASSWORD=Aa1!$(random 12)
+# For ann@example.com and bob@example.com, whom the tests sign up
+TEST_PASSWORD=Aa1!$(random 12)
+# What the shop listens on, on this computer only
+SHOP_PORT=${SHOP_PORT:-4000}
+MAIL_PORT=${MAIL_PORT:-8025}
+JAEGER_PORT=${JAEGER_PORT:-16686}
+SETTINGS
+  )
+  mv .env.new .env
+fi
+# shellcheck source=/dev/null
+. ./.env
+
+say 'Building Kuybi, Products and Orders'
+# Without this, a build that changed nothing still gives a new image, and restarts the service
+export BUILDX_NO_DEFAULT_ATTESTATIONS=1
+docker compose build
+
+say 'Making the signing key and the certificate of the mail server'
+quietly once make-keys
+quietly once make-mail-certificate
+
+say 'Making the databases and their tables'
+docker compose up -d --wait postgres redis mail jaeger
+for service in kuybi products orders; do
+  quietly once "$service" node dist/database/scripts/run-migrations.js
+done
+quietly once kuybi node dist/modules/acl/seeders/seed-acl.js
+quietly once -e "SEED_ADMIN_PASSWORD=$ADMIN_PASSWORD" kuybi node dist/modules/users/seeders/seed-users.js
+
+say 'Adding products, and the account with which Orders calls Products'
+docker compose up -d --wait kuybi products
+secret=$(once fill-shop)
+if [ -n "$secret" ]; then
+  printf '# With this Orders proves to Kuybi who it is\nORDERS_SERVICE_SECRET=%s\n' "$secret" >>.env
+fi
+
+say 'Starting everything'
+docker compose up -d --wait
+
+cat <<DONE
+
+The shop is ready:
+
+  http://localhost:$SHOP_PORT/api   Kuybi, Products and Orders
+  http://localhost:$MAIL_PORT       The emails it sends
+  http://localhost:$JAEGER_PORT      The traces
+
+Sign in as admin@kuybi.dev with the ADMIN_PASSWORD in .env. Stop it with: docker compose stop
+DONE

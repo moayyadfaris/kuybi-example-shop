@@ -2,11 +2,18 @@ import { Injectable, NotFoundException } from '@nestjs/common'
 
 import { Action, asSubject, recordScope } from '@core/authorization'
 import { IdempotentWork } from '@core/idempotency'
+import { OutboxService } from '@core/outbox'
 import { ServiceAbilities, ServiceUser } from '@core/service-auth'
 
 import { Subject } from '../../../auth/permissions'
 import { ListOrdersQueryDto, PlaceOrderDto } from '../dto/order.dto'
 import { Order, OrderStatus } from '../entities/order.entity'
+import {
+  OrderJobType,
+  OrderQueueName,
+  RESERVE_STOCK_OPTIONS,
+  ReserveStockJobData
+} from '../jobs/orders-queues'
 import { OrderRepository } from '../repositories/order.repository'
 
 /** Columns that permission conditions may use (src/auth/permissions.ts) */
@@ -17,6 +24,7 @@ export class OrdersService {
   constructor(
     private readonly orders: OrderRepository,
     private readonly abilities: ServiceAbilities,
+    private readonly outbox: OutboxService,
     private readonly idempotentWork: IdempotentWork
   ) {}
 
@@ -33,6 +41,16 @@ export class OrdersService {
               status: OrderStatus.PENDING,
               unitPriceCents: null
             })
+            // In the same transaction: an order without its job would stay pending forever
+            await this.outbox.enqueue<ReserveStockJobData>(
+              {
+                queue: OrderQueueName.ORDERS,
+                name: OrderJobType.RESERVE_STOCK,
+                data: { orderId: order.id },
+                options: RESERVE_STOCK_OPTIONS
+              },
+              manager
+            )
             await save(manager, order.id)
             return order
           },

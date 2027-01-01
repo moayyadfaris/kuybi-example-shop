@@ -1,7 +1,7 @@
 /** Orders over real HTTP, PostgreSQL and Redis */
 import { randomUUID } from 'node:crypto'
 
-import { Person, ServiceApp, startService } from './service-app'
+import { Person, ProductsAnswer, ProductsRequest, ServiceApp, startService } from './service-app'
 
 const ORDERS = '/api/v1/orders'
 
@@ -9,6 +9,11 @@ describe('Orders', () => {
   let service: ServiceApp
   let ann: Person
   let bob: Person
+  /** What the stand-in for Products answers, and what it was asked */
+  let products: ProductsAnswer
+  let asked: ProductsRequest[] = []
+  const reserved = { status: 200, body: { data: { status: 'reserved', unitPriceCents: 250 } } }
+  const rejected = { status: 200, body: { data: { status: 'rejected', unitPriceCents: null } } }
 
   const place = (person: Person, body: object = { productId: randomUUID(), quantity: 2 }) =>
     service.http().post(ORDERS).set(person.auth).send(body)
@@ -19,10 +24,18 @@ describe('Orders', () => {
       .set(person.auth)
 
   beforeAll(async () => {
-    service = await startService()
+    service = await startService(request => {
+      asked.push(request)
+      return products(request)
+    })
     ann = service.person('user')
     bob = service.person('user')
   }, 60_000)
+
+  beforeEach(() => {
+    asked = []
+    products = () => reserved
+  })
 
   afterAll(() => service?.close())
 
@@ -76,6 +89,44 @@ describe('Orders', () => {
     ).toEqual([])
     expect((await read(cat).expect(200)).body.data).toHaveLength(2)
   })
+
+  const settled = async (person: Person, id: string) => {
+    for (let i = 0; i < 80; i++) {
+      const { data } = (await read(person, `/${id}`).expect(200)).body
+      if (data.status !== 'pending') return data
+      await new Promise(resolve => setTimeout(resolve, 250))
+    }
+    throw new Error('the order is still pending')
+  }
+
+  it('asks Products as the service orders, and confirms the order with its price', async () => {
+    const { id, productId } = (await place(ann).expect(201)).body.data
+    expect(await settled(ann, id)).toMatchObject({ status: 'confirmed', unitPriceCents: 250 })
+    const mine = asked.filter(({ url }) => url === `/api/v1/reservations/${id}`)
+    expect(mine).toHaveLength(1)
+    expect(mine[0]).toMatchObject({ method: 'PUT', body: { productId, quantity: 2 } })
+    const claims = mine[0].authorization?.split('.')[1] ?? ''
+    expect(JSON.parse(Buffer.from(claims, 'base64url').toString())).toMatchObject({
+      sub: 'service:orders',
+      aud: 'kuybi:products'
+    })
+  })
+
+  it('rejects the order when there is not enough stock', async () => {
+    products = () => rejected
+    const { id } = (await place(ann).expect(201)).body.data
+    expect(await settled(ann, id)).toMatchObject({ status: 'rejected', unitPriceCents: null })
+  })
+
+  it('tries again until Products gives a clear answer', async () => {
+    const answers = [undefined, { status: 503, body: {} }, { status: 200, body: {} }]
+    products = () => (answers.length ? answers.shift() : reserved)
+    const { id } = (await place(ann).expect(201)).body.data
+    expect(await settled(ann, id)).toMatchObject({ status: 'confirmed' })
+    // Always about the same order, which is what makes it safe
+    const urls = asked.map(({ url }) => url)
+    expect(urls.filter(url => url === `/api/v1/reservations/${id}`)).toHaveLength(4)
+  }, 40_000)
 
   it('refuses input it cannot store', async () => {
     const productId = randomUUID()

@@ -4,11 +4,32 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Newer images and Docker versions can break it without a change here
+  schedule:
+    - cron: '17 4 * * 1'
 
 permissions:
   contents: read
 
 jobs:
+  shop:
+    name: The whole shop
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: orders/.nvmrc
+
+      - run: ./setup
+      - run: node --env-file=.env --test "tests/*.test.mjs"
+      - name: A second setup keeps what is there
+        run: ./setup && node --env-file=.env --test "tests/*.test.mjs"
+      - if: failure()
+        run: docker compose ps -a && docker compose logs --tail 200
+
   service:
     name: ${{ matrix.service }}
     runs-on: ubuntu-latest

@@ -6,7 +6,7 @@ import { RecordScope } from '@core/authorization'
 import { CacheService } from '@core/cache/services/cache.service'
 import { BaseRepository } from '@core/database/repositories/base.repository'
 
-import { Order } from '../entities/order.entity'
+import { Order, OrderStatus } from '../entities/order.entity'
 
 @Injectable()
 export class OrderRepository extends BaseRepository<Order> {
@@ -27,5 +27,11 @@ export class OrderRepository extends BaseRepository<Order> {
         take: limit
       })
     )
+  }
+
+  /** Ends the wait of a pending order; one that was settled already stays as it is */
+  async settle(id: string, status: OrderStatus, unitPriceCents: number | null): Promise<void> {
+    await this.repository.update({ id, status: OrderStatus.PENDING }, { status, unitPriceCents })
+    await this.invalidateCacheByEntityId(id)
   }
 }
